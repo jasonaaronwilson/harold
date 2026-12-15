@@ -26,6 +26,7 @@ class FakeEngine:
 
     def __init__(self, script_fn=None) -> None:
         self.script_fn = script_fn
+        self.id = {"name": "Stockfish 17-mock"}
 
     def __enter__(self) -> FakeEngine:
         return self
@@ -263,11 +264,14 @@ def test_render_board_svg_and_empty_report(tmp_path: Path) -> None:
         total_moves=5,
         moments=[],
         eval_history=[(0, 15), (10, 0)],
+        engine_name="Stockfish 17",
     )
     html_str = build_report_html(analysis)
     assert "Alice &amp; Co" in html_str
     assert "Bob &lt;GM&gt;" in html_str
     assert "No major inflection points" in html_str
+    assert "harold v0.2.0" in html_str
+    assert "Engine: Stockfish 17" in html_str
 
     out = compile_pdf(analysis, tmp_path / "empty.pdf")
     assert out.is_file()

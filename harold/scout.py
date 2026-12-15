@@ -63,6 +63,7 @@ class GameAnalysis:
     total_moves: int
     moments: list[Moment]
     eval_history: list[tuple[int, int]]  # (ply, eval_cp from White's perspective)
+    engine_name: str = "Unknown"
 
 
 def find_stockfish(explicit_path: str | None = None) -> str:
@@ -266,7 +267,11 @@ def analyze_pgn(
         positions.append((board.copy(), mv))
 
     analyses: list[list[CandidateLine]] = []
+    engine_name = "Stockfish"
     with chess.engine.SimpleEngine.popen_uci(resolved_engine) as engine:
+        raw_id = getattr(engine, "id", None)
+        if isinstance(raw_id, dict) and raw_id.get("name"):
+            engine_name = str(raw_id["name"])
         for idx, (pos_board, _mv) in enumerate(positions):
             analyses.append(_analyse_position(engine, pos_board, limit, multipv=multipv))
             if progress_cb is not None:
@@ -395,4 +400,5 @@ def analyze_pgn(
         total_moves=(total_plies + 1) // 2,
         moments=filtered_moments,
         eval_history=eval_history,
+        engine_name=engine_name,
     )

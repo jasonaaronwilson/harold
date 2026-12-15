@@ -9,6 +9,7 @@ import chess
 import chess.svg
 import weasyprint
 
+from harold import __version__
 from harold.narrator import MomentNarrative, narrate_moment
 from harold.scout import GameAnalysis, Moment
 
@@ -424,6 +425,19 @@ def build_report_html(analysis: GameAnalysis) -> str:
     color: #475569;
     text-align: center;
   }}
+
+  .report-footer {{
+    margin-top: 16px;
+    padding-top: 8px;
+    border-top: 1px solid #cbd5e1;
+    display: flex;
+    justify-content: space-between;
+    font-family: "JetBrains Mono", "DejaVu Sans Mono", monospace;
+    font-size: 8pt;
+    color: #64748b;
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }}
 </style>
 </head>
 <body>
@@ -445,6 +459,11 @@ def build_report_html(analysis: GameAnalysis) -> str:
   <main>
     {cards_html}
   </main>
+
+  <footer class="report-footer">
+    <span>harold v{html.escape(__version__)}</span>
+    <span>Engine: {html.escape(analysis.engine_name)}</span>
+  </footer>
 </body>
 </html>
 """
