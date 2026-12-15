@@ -49,7 +49,10 @@ def render_board_svg(moment: Moment, size: int = 215) -> str:
         cands = moment.fork_moves or moment.candidates[:3]
         for idx, cand in enumerate(cands[:4]):
             mv = chess.Move.from_uci(cand.uci)
-            color = FORK_ARROW_COLORS[idx % len(FORK_ARROW_COLORS)]
+            if cand.uci == moment.played_uci and idx > 0:
+                color = PLAYED_FORK_ARROW_COLOR
+            else:
+                color = FORK_ARROW_COLORS[idx % len(FORK_ARROW_COLORS)]
             arrows.append(chess.svg.Arrow(mv.from_square, mv.to_square, color=color))
         if not any(c.uci == moment.played_uci for c in cands[:4]):
             played_mv = chess.Move.from_uci(moment.played_uci)
@@ -148,8 +151,8 @@ def _render_moment_card(moment: Moment, narrative: MomentNarrative) -> str:
         )
     else:
         fork_cands = (moment.fork_moves or moment.candidates[:3])[:4]
-        played_outside = not any(c.uci == moment.played_uci for c in fork_cands)
-        extra = ' · <span class="leg-amber">Amber: Played</span>' if played_outside else ""
+        played_distinct = bool(fork_cands) and moment.played_uci != fork_cands[0].uci
+        extra = ' · <span class="leg-amber">Amber: Played</span>' if played_distinct else ""
         legend_html = (
             f'<div class="arrow-legend"><span class="leg-fork">Arrows: Top equal paths</span>{extra}</div>'
         )

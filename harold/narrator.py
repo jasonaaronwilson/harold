@@ -152,6 +152,33 @@ def _newly_pinned_enemy_pieces(
     return pinned
 
 
+def _is_knight_outpost(board: chess.Board, sq: chess.Square, color: chess.Color) -> bool:
+    """Return True if sq is on ranks 4-6 (3-5 for Black), supported by a pawn, and safe from enemy pawns."""
+    rank = chess.square_rank(sq)
+    file_idx = chess.square_file(sq)
+    if color == chess.WHITE and rank not in (3, 4, 5):
+        return False
+    if color == chess.BLACK and rank not in (2, 3, 4):
+        return False
+
+    supported_by_pawn = any(
+        (p := board.piece_at(a)) is not None and p.piece_type == chess.PAWN
+        for a in board.attackers(color, sq)
+    )
+    if not supported_by_pawn:
+        return False
+
+    for ep in board.pieces(chess.PAWN, not color):
+        ef = chess.square_file(ep)
+        er = chess.square_rank(ep)
+        if abs(ef - file_idx) == 1:
+            if color == chess.WHITE and er > rank:
+                return False
+            if color == chess.BLACK and er < rank:
+                return False
+    return True
+
+
 def _targets_on_enemy_camp(
     board_after: chess.Board,
     moved_to: chess.Square,
@@ -263,7 +290,7 @@ def _describe_move_character(board_before: chess.Board, move: chess.Move) -> str
                     and p.piece_type == chess.PAWN
                 ]
                 if supported_center:
-                    tags.append(f"supports the {supported_center[0]} center")
+                    tags.append(f"supports the center on {supported_center[0]}")
                 else:
                     # Check if pawn attacks an enemy pawn (pawn break / challenge)
                     challenged_pawns = [
@@ -271,21 +298,37 @@ def _describe_move_character(board_before: chess.Board, move: chess.Move) -> str
                         for sq in (board_after.attacks(move.to_square) & board_after.pieces(chess.PAWN, not mover))
                     ]
                     if challenged_pawns:
-                        tags.append(f"challenges the {challenged_pawns[0]}-pawn")
+                        if any(sq in EXTENDED_CENTER for sq in (board_after.attacks(move.to_square) & board_after.pieces(chess.PAWN, not mover))):
+                            tags.append("challenges the center")
+                        else:
+                            tags.append(f"challenges the {challenged_pawns[0]}-pawn")
 
-        elif piece.piece_type in (chess.KNIGHT, chess.BISHOP):
-            if from_rank == back_rank and 1 <= to_file <= 6:
-                tags.append(f"develops the {chess.piece_name(piece.piece_type)} to {chess.square_name(move.to_square)}")
-            if move.to_square in CENTRAL_SQUARES or (
-                board_after.attacks(move.to_square) & CENTRAL_SQUARES
-                and not (board_before.attacks(move.from_square) & CENTRAL_SQUARES)
-            ):
-                tags.append("increases central control")
+        elif piece.piece_type == chess.KNIGHT:
+            if _is_knight_outpost(board_after, move.to_square, mover):
+                tags.append(f"establishes a knight outpost on {chess.square_name(move.to_square)}")
+            elif move.to_square in EXTENDED_CENTER:
+                tags.append(f"centralizes the knight on {chess.square_name(move.to_square)}")
+            elif from_rank == back_rank or chess.square_file(move.from_square) in (0, 7):
+                tags.append(f"activates the knight to {chess.square_name(move.to_square)}")
+
+        elif piece.piece_type == chess.BISHOP:
+            fianchetto_sqs = (chess.G2, chess.B2) if mover == chess.WHITE else (chess.G7, chess.B7)
+            if move.to_square in fianchetto_sqs:
+                tags.append(f"fianchettoes the bishop on {chess.square_name(move.to_square)}")
+            elif from_rank == back_rank and 1 <= to_file <= 6:
+                tags.append(f"develops the bishop to {chess.square_name(move.to_square)}")
+            else:
+                diag_hits = [
+                    chess.square_name(sq)
+                    for sq in (board_after.attacks(move.to_square) & EXTENDED_CENTER)
+                ]
+                if diag_hits:
+                    tags.append(f"targets the {diag_hits[0]} diagonal")
 
         if piece.piece_type != chess.PAWN and not board_before.is_capture(move):
             camp_targets = _targets_on_enemy_camp(board_after, move.to_square, mover)
             if camp_targets and len(targets) < 2:
-                tags.append(f"targeting {', '.join(camp_targets[:2])}")
+                tags.append(f"creates pressure against {', '.join(camp_targets[:2])}")
 
     pressure_before = _king_zone_pressure(board_before, not mover)
     pressure_after = _king_zone_pressure(board_after, not mover)
@@ -294,7 +337,15 @@ def _describe_move_character(board_before: chess.Board, move: chess.Move) -> str
 
     if not tags:
         if piece is not None:
-            return f"repositions the {chess.piece_name(piece.piece_type)} to {chess.square_name(move.to_square)}"
+            to_sq_name = chess.square_name(move.to_square)
+            if piece.piece_type == chess.KING:
+                if chess.square_file(move.to_square) in (1, 2, 6, 7) and chess.square_rank(move.to_square) in (0, 7):
+                    return f"tucks the king onto {to_sq_name}"
+                return f"centralizes the king to {to_sq_name}"
+            if piece.piece_type == chess.PAWN:
+                wing = "queenside" if chess.square_file(move.to_square) < 3 else ("kingside" if chess.square_file(move.to_square) > 4 else "central")
+                return f"gains {wing} space with {to_sq_name}"
+            return f"shifts the {chess.piece_name(piece.piece_type)} to {to_sq_name} for coordination"
         return f"plays to {chess.square_name(move.to_square)}"
 
     return ", ".join(tags[:2])

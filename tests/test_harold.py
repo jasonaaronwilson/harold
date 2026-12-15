@@ -151,7 +151,7 @@ def test_narrate_inflection_and_fork() -> None:
     fork_narr = narrate_moment(fork_moment)
     assert fork_narr.headline == "Stylistic Fork"
     assert "c-file" in fork_narr.candidate_notes[0][2]
-    assert "supports the d4 center" in fork_narr.candidate_notes[1][2]
+    assert "supports the center on d4" in fork_narr.candidate_notes[1][2]
     assert fork_narr.candidate_notes[2][0] == "Qb3 [played]"
     assert "develops the queen actively to b3" in fork_narr.candidate_notes[2][2]
     assert "b7" in fork_narr.candidate_notes[2][2]
