@@ -338,12 +338,16 @@ def _describe_move_character(board_before: chess.Board, move: chess.Move) -> str
     if not tags:
         if piece is not None:
             to_sq_name = chess.square_name(move.to_square)
+            to_f = chess.square_file(move.to_square)
+            to_r = chess.square_rank(move.to_square)
             if piece.piece_type == chess.KING:
-                if chess.square_file(move.to_square) in (1, 2, 6, 7) and chess.square_rank(move.to_square) in (0, 7):
-                    return f"tucks the king onto {to_sq_name}"
-                return f"centralizes the king to {to_sq_name}"
+                if to_r in (0, 7) and to_f in (0, 1, 2, 6, 7):
+                    return f"tucks the king on {to_sq_name}"
+                if 2 <= to_f <= 5 and 2 <= to_r <= 5:
+                    return f"centralizes the king to {to_sq_name}"
+                return f"steps the king to {to_sq_name}"
             if piece.piece_type == chess.PAWN:
-                wing = "queenside" if chess.square_file(move.to_square) < 3 else ("kingside" if chess.square_file(move.to_square) > 4 else "central")
+                wing = "queenside" if to_f < 3 else ("kingside" if to_f > 4 else "central")
                 return f"gains {wing} space with {to_sq_name}"
             return f"shifts the {chess.piece_name(piece.piece_type)} to {to_sq_name} for coordination"
         return f"plays to {chess.square_name(move.to_square)}"
@@ -490,8 +494,56 @@ def _narrate_fork(moment: Moment) -> MomentNarrative:
     )
 
 
+def _narrate_critical(moment: Moment) -> MomentNarrative:
+    """Build deterministic commentary for a Critical Find / Only Move."""
+    board_before = chess.Board(moment.fen_before)
+    played_mv = chess.Move.from_uci(moment.played_uci)
+    mover_name = "White" if moment.turn == chess.WHITE else "Black"
+    move_label = format_move_label(moment.move_number, moment.turn, moment.played_san)
+
+    best = moment.candidates[0]
+    second = moment.candidates[1]
+    mover_sign = 1 if moment.turn == chess.WHITE else -1
+    gap_cp = (best.eval_cp - second.eval_cp) * mover_sign
+    eval_summary = f"{format_eval(best.eval_cp, best.mate_in)} (next best {gap_cp / 100:+.2f} worse)"
+
+    played_desc = _describe_move_character(board_before, played_mv)
+    second_label = format_move_label(moment.move_number, moment.turn, second.san)
+    second_eval = format_eval(second.eval_cp, second.mate_in)
+    second_desc = _describe_move_character(board_before, chess.Move.from_uci(second.uci))
+
+    body = (
+        f"{mover_name} found the only move {move_label} ({format_eval(best.eval_cp, best.mate_in)}), "
+        f"which {played_desc}. "
+        f"Alternatives fall sharply behind: {second_label} ({second_eval}), which {second_desc}, "
+        f"concedes {gap_cp / 100:.2f} pawns."
+    )
+
+    cand_notes: list[tuple[str, str, str]] = []
+    for cand in moment.candidates[:3]:
+        mv = chess.Move.from_uci(cand.uci)
+        marker = " [played]" if cand.uci == moment.played_uci else ""
+        cand_notes.append(
+            (
+                f"{cand.san}{marker}",
+                format_eval(cand.eval_cp, cand.mate_in),
+                _describe_move_character(board_before, mv),
+            )
+        )
+
+    return MomentNarrative(
+        headline="Critical Find",
+        move_label=move_label,
+        eval_summary=eval_summary,
+        body=body,
+        candidate_notes=cand_notes,
+    )
+
+
 def narrate_moment(moment: Moment) -> MomentNarrative:
     """Generate deterministic, human-readable commentary for a filtered Moment."""
+    if moment.kind == "critical":
+        return _narrate_critical(moment)
     if moment.kind == "fork":
         return _narrate_fork(moment)
     return _narrate_inflection(moment)

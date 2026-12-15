@@ -17,6 +17,7 @@ FORK_ARROW_COLORS = ("#1f7a5c", "#2b6cb0", "#805ad5", "#b7791f")
 BEST_ARROW_COLOR = "#1f7a5c"
 BLUNDER_ARROW_COLOR = "#c0392b"
 PLAYED_FORK_ARROW_COLOR = "#d97706"
+CRITICAL_ARROW_COLOR = "#16a34a"
 
 
 def render_board_svg(moment: Moment, size: int = 215) -> str:
@@ -44,6 +45,15 @@ def render_board_svg(moment: Moment, size: int = 215) -> str:
                 played_mv.from_square,
                 played_mv.to_square,
                 color=BLUNDER_ARROW_COLOR,
+            )
+        )
+    elif moment.kind == "critical":
+        played_mv = chess.Move.from_uci(moment.played_uci)
+        arrows.append(
+            chess.svg.Arrow(
+                played_mv.from_square,
+                played_mv.to_square,
+                color=CRITICAL_ARROW_COLOR,
             )
         )
     else:
@@ -109,7 +119,12 @@ def render_eval_sparkline(analysis: GameAnalysis) -> str:
     for m in analysis.moments:
         cp = history_map.get(m.ply, m.eval_after_cp)
         mx, my = to_xy(m.ply, cp)
-        color = "#c0392b" if m.kind == "inflection" else "#2b6cb0"
+        if m.kind == "inflection":
+            color = "#c0392b"
+        elif m.kind == "critical":
+            color = "#16a34a"
+        else:
+            color = "#2b6cb0"
         markers.append(
             f'<circle cx="{mx:.1f}" cy="{my:.1f}" r="3.2" fill="{color}" stroke="#ffffff" stroke-width="1"/>'
         )
@@ -130,7 +145,12 @@ def render_eval_sparkline(analysis: GameAnalysis) -> str:
 def _render_moment_card(moment: Moment, narrative: MomentNarrative) -> str:
     """Render a single moment card as HTML."""
     board_svg = render_board_svg(moment)
-    badge_cls = "badge-inflection" if moment.kind == "inflection" else "badge-fork"
+    if moment.kind == "inflection":
+        badge_cls = "badge-inflection"
+    elif moment.kind == "critical":
+        badge_cls = "badge-critical"
+    else:
+        badge_cls = "badge-fork"
     turn_label = "White to move" if moment.turn == chess.WHITE else "Black to move"
 
     cand_rows = []
@@ -148,6 +168,12 @@ def _render_moment_card(moment: Moment, narrative: MomentNarrative) -> str:
             '<div class="arrow-legend">'
             '<span class="leg-best">Green: Best</span>'
             '<span class="leg-played">Red: Played</span>'
+            "</div>"
+        )
+    elif moment.kind == "critical":
+        legend_html = (
+            '<div class="arrow-legend">'
+            '<span class="leg-critical">Green: Critical Find</span>'
             "</div>"
         )
     else:
@@ -197,6 +223,7 @@ def build_report_html(analysis: GameAnalysis) -> str:
     meta_line = " · ".join(meta_parts)
 
     inflections = sum(1 for m in analysis.moments if m.kind == "inflection")
+    criticals = sum(1 for m in analysis.moments if m.kind == "critical")
     forks = sum(1 for m in analysis.moments if m.kind == "fork")
     sparkline_svg = render_eval_sparkline(analysis)
 
@@ -332,6 +359,7 @@ def build_report_html(analysis: GameAnalysis) -> str:
   .leg-played {{ color: #c0392b; font-weight: 600; }}
   .leg-fork {{ color: #2b6cb0; font-weight: 600; }}
   .leg-amber {{ color: #d97706; font-weight: 600; }}
+  .leg-critical {{ color: #16a34a; font-weight: 600; }}
 
   .moment-body {{
     flex: 1 1 auto;
@@ -365,6 +393,11 @@ def build_report_html(analysis: GameAnalysis) -> str:
   .badge-inflection {{
     background: #fee2e2;
     color: #991b1b;
+  }}
+
+  .badge-critical {{
+    background: #dcfce7;
+    color: #166534;
   }}
 
   .badge-fork {{
@@ -450,11 +483,12 @@ def build_report_html(analysis: GameAnalysis) -> str:
     <div class="stats-row">
       <span><strong>Moves:</strong> {analysis.total_moves}</span>
       <span><strong>Inflection Points:</strong> {inflections}</span>
+      <span><strong>Critical Finds:</strong> {criticals}</span>
       <span><strong>Stylistic Forks:</strong> {forks}</span>
     </div>
   </header>
 
-  {f'<div class="sparkline-wrap"><div class="sparkline-label">Evaluation Arc (White perspective · Red: Inflection · Blue: Fork)</div>{sparkline_svg}</div>' if sparkline_svg else ''}
+  {f'<div class="sparkline-wrap"><div class="sparkline-label">Evaluation Arc (White perspective · Red: Inflection · Green: Critical Find · Blue: Fork)</div>{sparkline_svg}</div>' if sparkline_svg else ''}
 
   <main>
     {cards_html}

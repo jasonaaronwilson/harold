@@ -12,7 +12,7 @@ import chess
 import chess.engine
 import chess.pgn
 
-MATE_SCORE_CP = 10_000
+MATE_SCORE_CP = 100_000
 DEFAULT_STOCKFISH_PATHS = (
     "/usr/games/stockfish",
     "/usr/bin/stockfish",
@@ -39,7 +39,7 @@ class Moment:
     ply: int
     move_number: int
     turn: chess.Color
-    kind: Literal["inflection", "fork"]
+    kind: Literal["inflection", "fork", "critical"]
     severity: str
     fen_before: str
     fen_after: str
@@ -159,6 +159,28 @@ def _mover_eval(eval_cp: int, turn: chess.Color) -> int:
     return eval_cp if turn == chess.WHITE else -eval_cp
 
 
+def _is_obvious_recapture(
+    board_before: chess.Board,
+    move: chess.Move,
+    prev_move: chess.Move | None,
+) -> bool:
+    """Return True if move is a routine recapture on the square of the opponent's last move."""
+    if prev_move is None or move.to_square != prev_move.to_square:
+        return False
+    if not board_before.is_capture(move):
+        return False
+    # If the recapturing piece is a pawn or recapturing on an undefended square, it's routine
+    mover = board_before.turn
+    if not board_before.attackers(not mover, move.to_square):
+        return True
+    piece = board_before.piece_at(move.from_square)
+    captured = board_before.piece_at(move.to_square)
+    if piece is not None and captured is not None:
+        order = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3, chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 100}
+        return order.get(piece.piece_type, 0) <= order.get(captured.piece_type, 0)
+    return False
+
+
 def _classify_inflection(
     loss_cp: int,
     eval_before_cp: int,
@@ -169,26 +191,22 @@ def _classify_inflection(
     swing_threshold_cp: int,
 ) -> str | None:
     """Classify whether a move is a high-signal inflection point."""
-    # Skip garbage-time fluctuations in already completely won/lost positions
-    # unless a forced mate was blundered or sign flipped.
-    both_decided = (
-        abs(eval_before_cp) > 700
-        and abs(eval_after_cp) > 700
-        and (eval_before_cp > 0) == (eval_after_cp > 0)
-        and mate_before is None
-        and mate_after is None
-    )
-    if both_decided:
-        return None
+    # Tighter mop-up cutoff: skip positions already beyond +/-450 cp unless
+    # the played move swings the evaluation back inside +/-300 cp.
+    if mate_before is None and abs(eval_before_cp) > 450:
+        swung_back = mate_after is None and abs(eval_after_cp) <= 300
+        if not swung_back:
+            return None
 
     mover_sign = 1 if turn == chess.WHITE else -1
     blundered_mate = (
         mate_before is not None
         and mate_before * mover_sign > 0
-        and (mate_after is None or mate_after * mover_sign <= 0)
+        and (mate_after is None or (mate_after != 0 and mate_after * mover_sign <= 0))
     )
     walked_into_mate = (
         mate_after is not None
+        and mate_after != 0
         and mate_after * mover_sign < 0
         and (mate_before is None or mate_before * mover_sign >= 0)
     )
@@ -212,6 +230,11 @@ def _select_top_moments(moments: list[Moment], max_moments: int | None) -> list[
         if m.kind == "inflection":
             rank = 3 if m.severity == "blunder" else 2
             return (rank, m.eval_swing_cp)
+        if m.kind == "critical":
+            gap = 0
+            if len(m.candidates) >= 2:
+                gap = abs(m.candidates[0].eval_cp - m.candidates[1].eval_cp)
+            return (2, gap)
         return (1, len(m.fork_moves) * 100)
 
     ranked = sorted(moments, key=priority, reverse=True)[:max_moments]
@@ -286,11 +309,16 @@ def analyze_pgn(
     for ply_idx, mv in enumerate(moves):
         ply = ply_idx + 1
         move_number = (ply_idx // 2) + 1
-        board_before, _ = positions[ply_idx]
+        board_before, prev_move = positions[ply_idx]
         board_after, _ = positions[ply_idx + 1]
         turn = board_before.turn
         played_san = board_before.san(mv)
         played_uci = mv.uci()
+
+        if board_after.is_checkmate():
+            mate_val = MATE_SCORE_CP if turn == chess.WHITE else -MATE_SCORE_CP
+            eval_history.append((ply, mate_val))
+            continue
 
         cands_before = analyses[ply_idx]
         cands_after = analyses[ply_idx + 1]
@@ -305,10 +333,6 @@ def analyze_pgn(
         if cands_after:
             eval_after_cp = cands_after[0].eval_cp
             mate_after = cands_after[0].mate_in
-        elif board_after.is_checkmate():
-            # Side that just moved delivered checkmate
-            eval_after_cp = MATE_SCORE_CP if turn == chess.WHITE else -MATE_SCORE_CP
-            mate_after = 0
         else:
             eval_after_cp = 0
             mate_after = None
@@ -341,6 +365,38 @@ def analyze_pgn(
                     turn=turn,
                     kind="inflection",
                     severity=severity,
+                    fen_before=board_before.fen(),
+                    fen_after=board_after.fen(),
+                    played_uci=played_uci,
+                    played_san=played_san,
+                    eval_before_cp=eval_before_cp,
+                    eval_after_cp=eval_after_cp,
+                    eval_swing_cp=loss_cp,
+                    mate_before=mate_before,
+                    mate_after=mate_after,
+                    candidates=cands_before,
+                )
+            )
+            continue
+
+        # Check for Critical Find / Only Move in non-mop-up, non-trivial positions.
+        played_cand = next((c for c in cands_before if c.uci == played_uci), None)
+        if (
+            mate_before is None
+            and abs(eval_before_cp) <= 450
+            and played_cand is not None
+            and (_mover_eval(best_before.eval_cp, turn) - _mover_eval(played_cand.eval_cp, turn)) <= 15
+            and len(cands_before) >= 2
+            and (_mover_eval(best_before.eval_cp, turn) - _mover_eval(cands_before[1].eval_cp, turn)) >= 150
+            and not _is_obvious_recapture(board_before, mv, prev_move)
+        ):
+            moments.append(
+                Moment(
+                    ply=ply,
+                    move_number=move_number,
+                    turn=turn,
+                    kind="critical",
+                    severity="critical_find",
                     fen_before=board_before.fen(),
                     fen_after=board_after.fen(),
                     played_uci=played_uci,

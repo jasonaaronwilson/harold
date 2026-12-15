@@ -276,3 +276,82 @@ def test_render_board_svg_and_empty_report(tmp_path: Path) -> None:
     out = compile_pdf(analysis, tmp_path / "empty.pdf")
     assert out.is_file()
     assert out.read_bytes().startswith(b"%PDF-")
+
+
+def test_king_edge_square_not_centralized_and_critical_find() -> None:
+    from harold.narrator import _describe_move_character
+
+    king_board = chess.Board("6k1/8/8/8/8/8/7K/8 w - - 0 40")
+    kh3 = chess.Move.from_uci("h2h3")
+    desc = _describe_move_character(king_board, kh3)
+    assert "centralizes" not in desc
+    assert "steps the king to h3" in desc
+
+    # Critical find moment
+    crit_board = chess.Board("r2qr1k1/pp1nbppp/2p1bn2/3p4/3P4/2NBPN2/PPQ2PPP/R1B2RK1 b - - 0 11")
+    m1 = chess.Move.from_uci("f6e4")
+    m2 = chess.Move.from_uci("d8c7")
+    after_crit = crit_board.copy()
+    after_crit.push(m1)
+    crit_moment = Moment(
+        ply=22,
+        move_number=11,
+        turn=chess.BLACK,
+        kind="critical",
+        severity="critical_find",
+        fen_before=crit_board.fen(),
+        fen_after=after_crit.fen(),
+        played_uci=m1.uci(),
+        played_san=crit_board.san(m1),
+        eval_before_cp=-180,
+        eval_after_cp=-180,
+        eval_swing_cp=0,
+        mate_before=None,
+        mate_after=None,
+        candidates=[
+            CandidateLine(1, m1.uci(), crit_board.san(m1), -180, None, [crit_board.san(m1)]),
+            CandidateLine(2, m2.uci(), crit_board.san(m2), 40, None, [crit_board.san(m2)]),
+        ],
+    )
+    crit_narr = narrate_moment(crit_moment)
+    assert crit_narr.headline == "Critical Find"
+    assert "only move" in crit_narr.body
+    assert "2.20 pawns" in crit_narr.body
+    assert "#16a34a" in render_board_svg(crit_moment)
+
+
+def test_checkmate_not_flagged_and_mopup_cutoff(tmp_path: Path) -> None:
+    sample_pgn = Path(__file__).parent / "sample.pgn"
+    exe = tmp_path / "stockfish"
+    exe.write_text("#!/bin/sh\nexit 0\n")
+    exe.chmod(0o755)
+
+    def scripted_eval(board: chess.Board, legal: list[chess.Move], multipv: int) -> list[dict]:
+        ply = board.ply()
+        # Ply 60: mop-up (-600 -> -500) should be skipped
+        if ply == 60:
+            best = next(mv for mv in legal if mv != chess.Move.from_uci("f3e5"))
+            return [
+                {"pv": [best], "score": chess.engine.PovScore(chess.engine.Cp(-600), chess.WHITE)},
+                {"pv": [legal[0]], "score": chess.engine.PovScore(chess.engine.Cp(-500), chess.WHITE)},
+            ]
+        if ply == 61:
+            return [
+                {"pv": [legal[0]], "score": chess.engine.PovScore(chess.engine.Cp(-480), chess.WHITE)},
+            ]
+        # Ply 81 (before 41... Rc2#): mate in 1 for Black
+        if ply == 81:
+            return [
+                {"pv": [legal[0]], "score": chess.engine.PovScore(chess.engine.Mate(-1), chess.WHITE)},
+            ]
+        return [
+            {"pv": [legal[0]], "score": chess.engine.PovScore(chess.engine.Cp(10), chess.WHITE)},
+        ]
+
+    with patch("harold.scout.chess.engine.SimpleEngine.popen_uci", return_value=FakeEngine(scripted_eval)):
+        analysis = analyze_pgn(sample_pgn, engine_path=str(exe), depth=8)
+
+    # 41... Rc2# (ply 82) must never be flagged as a blunder/inflection
+    assert not any(m.ply == 82 for m in analysis.moments)
+    # Mop-up at ply 61 must be skipped
+    assert not any(m.ply == 61 for m in analysis.moments)
