@@ -306,10 +306,11 @@ def _describe_move_character(board_before: chess.Board, move: chess.Move) -> str
         elif piece.piece_type == chess.KNIGHT:
             if _is_knight_outpost(board_after, move.to_square, mover):
                 tags.append(f"establishes a knight outpost on {chess.square_name(move.to_square)}")
-            elif move.to_square in EXTENDED_CENTER:
-                tags.append(f"centralizes the knight on {chess.square_name(move.to_square)}")
-            elif from_rank == back_rank or chess.square_file(move.from_square) in (0, 7):
-                tags.append(f"activates the knight to {chess.square_name(move.to_square)}")
+            elif not board_before.is_capture(move):
+                if move.to_square in EXTENDED_CENTER:
+                    tags.append(f"centralizes the knight on {chess.square_name(move.to_square)}")
+                elif from_rank == back_rank or chess.square_file(move.from_square) in (0, 7):
+                    tags.append(f"activates the knight to {chess.square_name(move.to_square)}")
 
         elif piece.piece_type == chess.BISHOP:
             fianchetto_sqs = (chess.G2, chess.B2) if mover == chess.WHITE else (chess.G7, chess.B7)
