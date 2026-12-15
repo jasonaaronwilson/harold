@@ -234,8 +234,11 @@ def _describe_move_character(board_before: chess.Board, move: chess.Move) -> str
     if board_after.is_check():
         tags.append("gives check")
 
+    moved_sq_hanging = bool(board_after.attackers(not mover, move.to_square)) and not bool(
+        board_after.attackers(mover, move.to_square)
+    )
     targets = _double_attack_targets(board_after, move.to_square, mover)
-    if len(targets) >= 2:
+    if len(targets) >= 2 and not moved_sq_hanging:
         tags.append(f"forks the {targets[0]} and {targets[1]}")
 
     pinned = _newly_pinned_enemy_pieces(board_before, board_after, mover)
@@ -402,6 +405,17 @@ def _narrate_inflection(moment: Moment) -> MomentNarrative:
     best = moment.candidates[0] if moment.candidates else None
     if best and best.uci != moment.played_uci:
         best_move = chess.Move.from_uci(best.uci)
+        if board_before.is_capture(best_move):
+            cap_piece = board_before.piece_at(best_move.to_square)
+            if (
+                cap_piece is not None
+                and cap_piece.piece_type in (chess.QUEEN, chess.ROOK)
+                and not board_before.attackers(not moment.turn, best_move.to_square)
+            ):
+                sentences.append(
+                    f"This misses the free {chess.piece_name(cap_piece.piece_type)} "
+                    f"on {chess.square_name(best_move.to_square)}."
+                )
         best_desc = _describe_move_character(board_before, best_move)
         best_label = format_move_label(moment.move_number, moment.turn, best.san)
         best_eval = format_eval(best.eval_cp, best.mate_in)

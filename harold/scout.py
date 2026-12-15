@@ -222,7 +222,7 @@ def _classify_inflection(
 
 
 def _select_top_moments(moments: list[Moment], max_moments: int | None) -> list[Moment]:
-    """Keep the highest-signal moments up to max_moments, preserving chronological order."""
+    """Keep high-signal moments balanced across game phases, preserving chronological order."""
     if max_moments is None or max_moments <= 0 or len(moments) <= max_moments:
         return moments
 
@@ -237,8 +237,27 @@ def _select_top_moments(moments: list[Moment], max_moments: int | None) -> list[
             return (2, gap)
         return (1, len(m.fork_moves) * 100)
 
-    ranked = sorted(moments, key=priority, reverse=True)[:max_moments]
-    return sorted(ranked, key=lambda m: m.ply)
+    # Bucket by game phase: early (<=20), late middlegame (21-35), endgame (36+)
+    buckets: list[list[Moment]] = [[], [], []]
+    for m in moments:
+        if m.move_number <= 20:
+            buckets[0].append(m)
+        elif m.move_number <= 35:
+            buckets[1].append(m)
+        else:
+            buckets[2].append(m)
+
+    for b in buckets:
+        b.sort(key=priority, reverse=True)
+
+    selected: list[Moment] = []
+    # Round-robin across non-empty phase buckets so no single phase crowds out the rest
+    while len(selected) < max_moments and any(buckets):
+        for b in buckets:
+            if b and len(selected) < max_moments:
+                selected.append(b.pop(0))
+
+    return sorted(selected, key=lambda m: m.ply)
 
 
 def analyze_pgn(

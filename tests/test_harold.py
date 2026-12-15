@@ -367,3 +367,81 @@ def test_checkmate_not_flagged_and_mopup_cutoff(tmp_path: Path) -> None:
     assert not any(m.ply == 45 for m in analysis.moments)
     # Mop-up at ply 61 must be skipped
     assert not any(m.ply == 61 for m in analysis.moments)
+
+
+def test_phase_balanced_selection_and_hanging_capture() -> None:
+    from harold.narrator import _describe_move_character
+    from harold.scout import _select_top_moments
+
+    def make_dummy_moment(ply: int, move_num: int, swing: int) -> Moment:
+        return Moment(
+            ply=ply,
+            move_number=move_num,
+            turn=chess.WHITE,
+            kind="inflection",
+            severity="blunder",
+            fen_before=chess.STARTING_FEN,
+            fen_after=chess.STARTING_FEN,
+            played_uci="e2e4",
+            played_san="e4",
+            eval_before_cp=0,
+            eval_after_cp=-swing,
+            eval_swing_cp=swing,
+            mate_before=None,
+            mate_after=None,
+            candidates=[],
+        )
+
+    # 3 early moments (swing 250) and 6 endgame moments (swing 500) with max_moments=4
+    pool = [
+        make_dummy_moment(20, 10, 250),
+        make_dummy_moment(22, 11, 240),
+        make_dummy_moment(50, 25, 300),
+        make_dummy_moment(72, 36, 500),
+        make_dummy_moment(74, 37, 500),
+        make_dummy_moment(76, 38, 500),
+        make_dummy_moment(78, 39, 500),
+    ]
+    selected = _select_top_moments(pool, max_moments=4)
+    move_nums = [m.move_number for m in selected]
+    assert any(n <= 20 for n in move_nums)
+    assert any(21 <= n <= 35 for n in move_nums)
+    assert any(n >= 36 for n in move_nums)
+
+    # Best move captures undefended rook on a8; played move fails to take it
+    board_before = chess.Board("r3k3/8/8/8/8/8/8/R3K3 w - - 0 25")
+    best_mv = chess.Move.from_uci("a1a8")
+    played_mv = chess.Move.from_uci("e1e2")
+    board_after = board_before.copy()
+    board_after.push(played_mv)
+    m = Moment(
+        ply=49,
+        move_number=25,
+        turn=chess.WHITE,
+        kind="inflection",
+        severity="blunder",
+        fen_before=board_before.fen(),
+        fen_after=board_after.fen(),
+        played_uci=played_mv.uci(),
+        played_san="Ke2",
+        eval_before_cp=500,
+        eval_after_cp=0,
+        eval_swing_cp=500,
+        mate_before=None,
+        mate_after=None,
+        candidates=[
+            CandidateLine(1, best_mv.uci(), "Rxa8+", 500, None, ["Rxa8+"]),
+            CandidateLine(2, played_mv.uci(), "Ke2", 0, None, ["Ke2"]),
+        ],
+    )
+    narr = narrate_moment(m)
+    assert "misses the free rook on a8" in narr.body
+
+    # Knight landing on an attacked, undefended square must not be praised for "forking"
+    hang_board = chess.Board("4k3/8/r7/8/1b6/8/4N3/4K3 w - - 0 20")
+    hang_mv = chess.Move.from_uci("e2c3")  # Attacks a6? no, let's check c3: attacks a4/b5/d5/e4; put pieces on d5/e4?
+    # Better: knight on f3 -> d4 attacking c6 (rook) and e6 (queen), while d4 is attacked by c5 pawn and undefended
+    hang_board = chess.Board("4k3/8/2r1q3/2p5/8/5N2/8/4K3 w - - 0 20")
+    hang_mv = chess.Move.from_uci("f3d4")
+    hang_desc = _describe_move_character(hang_board, hang_mv)
+    assert "forks" not in hang_desc
