@@ -15,6 +15,7 @@ from harold.scout import GameAnalysis, Moment
 FORK_ARROW_COLORS = ("#1f7a5c", "#2b6cb0", "#805ad5", "#b7791f")
 BEST_ARROW_COLOR = "#1f7a5c"
 BLUNDER_ARROW_COLOR = "#c0392b"
+PLAYED_FORK_ARROW_COLOR = "#d97706"
 
 
 def render_board_svg(moment: Moment, size: int = 215) -> str:
@@ -50,6 +51,15 @@ def render_board_svg(moment: Moment, size: int = 215) -> str:
             mv = chess.Move.from_uci(cand.uci)
             color = FORK_ARROW_COLORS[idx % len(FORK_ARROW_COLORS)]
             arrows.append(chess.svg.Arrow(mv.from_square, mv.to_square, color=color))
+        if not any(c.uci == moment.played_uci for c in cands[:4]):
+            played_mv = chess.Move.from_uci(moment.played_uci)
+            arrows.append(
+                chess.svg.Arrow(
+                    played_mv.from_square,
+                    played_mv.to_square,
+                    color=PLAYED_FORK_ARROW_COLOR,
+                )
+            )
 
     return chess.svg.board(
         board,
@@ -129,14 +139,20 @@ def _render_moment_card(moment: Moment, narrative: MomentNarrative) -> str:
             f"</tr>"
         )
 
-    legend_html = (
-        '<div class="arrow-legend">'
-        '<span class="leg-best">Green: Best</span>'
-        '<span class="leg-played">Red: Played</span>'
-        "</div>"
-        if moment.kind == "inflection"
-        else '<div class="arrow-legend"><span class="leg-fork">Arrows: Top equal paths</span></div>'
-    )
+    if moment.kind == "inflection":
+        legend_html = (
+            '<div class="arrow-legend">'
+            '<span class="leg-best">Green: Best</span>'
+            '<span class="leg-played">Red: Played</span>'
+            "</div>"
+        )
+    else:
+        fork_cands = (moment.fork_moves or moment.candidates[:3])[:4]
+        played_outside = not any(c.uci == moment.played_uci for c in fork_cands)
+        extra = ' · <span class="leg-amber">Amber: Played</span>' if played_outside else ""
+        legend_html = (
+            f'<div class="arrow-legend"><span class="leg-fork">Arrows: Top equal paths</span>{extra}</div>'
+        )
 
     return f"""
     <section class="moment-card">
@@ -311,6 +327,7 @@ def build_report_html(analysis: GameAnalysis) -> str:
   .leg-best {{ color: #1f7a5c; font-weight: 600; margin-right: 6px; }}
   .leg-played {{ color: #c0392b; font-weight: 600; }}
   .leg-fork {{ color: #2b6cb0; font-weight: 600; }}
+  .leg-amber {{ color: #d97706; font-weight: 600; }}
 
   .moment-body {{
     flex: 1 1 auto;

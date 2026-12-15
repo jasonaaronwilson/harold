@@ -225,6 +225,7 @@ def analyze_pgn(
     multipv: int = 4,
     swing_threshold_cp: int = 100,
     fork_threshold_cp: int = 30,
+    fork_min_ply: int = 16,
     max_moments: int | None = 14,
     game_index: int = 0,
     progress_cb: Callable[[int, int], None] | None = None,
@@ -351,7 +352,7 @@ def analyze_pgn(
 
         # Check for "Nearly Equal" Stylistic Fork after the opening phase.
         if (
-            ply > 10
+            ply > fork_min_ply
             and mate_before is None
             and abs(eval_before_cp) <= 200
             and len(cands_before) >= 2

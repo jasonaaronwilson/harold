@@ -137,6 +137,48 @@ def _double_attack_targets(
     return targets
 
 
+def _newly_pinned_enemy_pieces(
+    board_before: chess.Board,
+    board_after: chess.Board,
+    mover: chess.Color,
+) -> list[str]:
+    """Return enemy pieces that became pinned after the move."""
+    enemy = not mover
+    pinned: list[str] = []
+    for piece_type in (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT):
+        for sq in board_after.pieces(piece_type, enemy):
+            if board_after.is_pinned(enemy, sq) and not board_before.is_pinned(enemy, sq):
+                pinned.append(f"{chess.piece_name(piece_type)} on {chess.square_name(sq)}")
+    return pinned
+
+
+def _targets_on_enemy_camp(
+    board_after: chess.Board,
+    moved_to: chess.Square,
+    mover: chess.Color,
+) -> list[str]:
+    """Return notable enemy pawns/pieces attacked from moved_to."""
+    enemy = not mover
+    hits: list[str] = []
+    pressured_pawns: list[str] = []
+    for sq in board_after.attacks(moved_to):
+        target = board_after.piece_at(sq)
+        if target is None or target.color != enemy:
+            continue
+        is_undefended = not board_after.attackers(enemy, sq)
+        if target.piece_type == chess.PAWN:
+            sq_name = chess.square_name(sq)
+            if is_undefended:
+                hits.append(sq_name)
+            elif sq_name in ("b7", "f7", "c7", "b2", "f2", "c2", "d5", "e5", "d4", "e4"):
+                pressured_pawns.append(sq_name)
+        elif target.piece_type in (chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT) and (
+            is_undefended or PIECE_VALUES[target.piece_type] >= 5
+        ):
+            hits.append(f"{chess.piece_name(target.piece_type)} on {chess.square_name(sq)}")
+    return hits or pressured_pawns
+
+
 def _describe_move_character(board_before: chess.Board, move: chess.Move) -> str:
     """Return a concise, deterministic strategic/tactical description of a candidate move."""
     mover = board_before.turn
@@ -169,10 +211,16 @@ def _describe_move_character(board_before: chess.Board, move: chess.Move) -> str
     if len(targets) >= 2:
         tags.append(f"forks the {targets[0]} and {targets[1]}")
 
+    pinned = _newly_pinned_enemy_pieces(board_before, board_after, mover)
+    if pinned:
+        tags.append(f"pins the {pinned[0]}")
+
     if piece is not None:
+        from_rank = chess.square_rank(move.from_square)
         to_file = chess.square_file(move.to_square)
         to_rank = chess.square_rank(move.to_square)
         file_letter = chess.FILE_NAMES[to_file]
+        back_rank = 0 if mover == chess.WHITE else 7
 
         if piece.piece_type in (chess.ROOK, chess.QUEEN):
             all_pawns_on_file = any(
@@ -183,10 +231,16 @@ def _describe_move_character(board_before: chess.Board, move: chess.Move) -> str
                 chess.square_file(sq) == to_file
                 for sq in board_after.pieces(chess.PAWN, mover)
             )
-            if not all_pawns_on_file:
-                tags.append(f"seizes the open {file_letter}-file")
-            elif not own_pawns_on_file:
-                tags.append(f"claims the half-open {file_letter}-file")
+            if piece.piece_type == chess.ROOK:
+                if not all_pawns_on_file:
+                    tags.append(f"places the rook on the open {file_letter}-file")
+                elif not own_pawns_on_file:
+                    tags.append(f"places the rook on the half-open {file_letter}-file")
+                else:
+                    tags.append(f"places the rook behind the {file_letter}-pawn, eyeing the {file_letter}-file")
+            else:
+                if from_rank == back_rank and not board_before.is_capture(move):
+                    tags.append(f"develops the queen actively to {chess.square_name(move.to_square)}")
 
             if piece.piece_type == chess.ROOK and (
                 (mover == chess.WHITE and to_rank == 6)
@@ -199,13 +253,39 @@ def _describe_move_character(board_before: chess.Board, move: chess.Move) -> str
                 tags.append(f"advances a passed {file_letter}-pawn")
             elif move.to_square in EXTENDED_CENTER:
                 tags.append(f"claims central space on {chess.square_name(move.to_square)}")
+            else:
+                # Check if pawn supports a friendly central pawn
+                supported_center = [
+                    chess.square_name(sq)
+                    for sq in (board_after.attacks(move.to_square) & CENTRAL_SQUARES)
+                    if (p := board_after.piece_at(sq)) is not None
+                    and p.color == mover
+                    and p.piece_type == chess.PAWN
+                ]
+                if supported_center:
+                    tags.append(f"supports the {supported_center[0]} center")
+                else:
+                    # Check if pawn attacks an enemy pawn (pawn break / challenge)
+                    challenged_pawns = [
+                        chess.square_name(sq)
+                        for sq in (board_after.attacks(move.to_square) & board_after.pieces(chess.PAWN, not mover))
+                    ]
+                    if challenged_pawns:
+                        tags.append(f"challenges the {challenged_pawns[0]}-pawn")
 
         elif piece.piece_type in (chess.KNIGHT, chess.BISHOP):
+            if from_rank == back_rank and 1 <= to_file <= 6:
+                tags.append(f"develops the {chess.piece_name(piece.piece_type)} to {chess.square_name(move.to_square)}")
             if move.to_square in CENTRAL_SQUARES or (
                 board_after.attacks(move.to_square) & CENTRAL_SQUARES
                 and not (board_before.attacks(move.from_square) & CENTRAL_SQUARES)
             ):
                 tags.append("increases central control")
+
+        if piece.piece_type != chess.PAWN and not board_before.is_capture(move):
+            camp_targets = _targets_on_enemy_camp(board_after, move.to_square, mover)
+            if camp_targets and len(targets) < 2:
+                tags.append(f"targeting {', '.join(camp_targets[:2])}")
 
     pressure_before = _king_zone_pressure(board_before, not mover)
     pressure_after = _king_zone_pressure(board_after, not mover)
@@ -328,6 +408,25 @@ def _narrate_fork(moment: Moment) -> MomentNarrative:
                 f"{cand.san}{marker}",
                 format_eval(cand.eval_cp, cand.mate_in),
                 _describe_move_character(board_before, mv),
+            )
+        )
+
+    if not played_in_fork:
+        played_mv = chess.Move.from_uci(moment.played_uci)
+        played_cand = next(
+            (c for c in moment.candidates if c.uci == moment.played_uci),
+            None,
+        )
+        played_eval = (
+            format_eval(played_cand.eval_cp, played_cand.mate_in)
+            if played_cand is not None
+            else format_eval(moment.eval_after_cp, moment.mate_after)
+        )
+        cand_notes.append(
+            (
+                f"{moment.played_san} [played]",
+                played_eval,
+                _describe_move_character(board_before, played_mv),
             )
         )
 

@@ -116,41 +116,47 @@ def test_narrate_inflection_and_fork() -> None:
     assert "undefended" in narr.body
     assert "20. Re1+" in narr.body
 
-    # Stylistic fork moment
-    fork_board = chess.Board("r1bq1rk1/pp2bppp/2n1pn2/2pp4/3P4/2NBPN2/PP3PPP/R1BQK2R w KQ - 0 9")
-    m1 = chess.Move.from_uci("e1g1")  # O-O
-    m2 = chess.Move.from_uci("d4c5")  # dxc5
+    # Stylistic fork moment where played move is outside the fork list
+    fork_board = chess.Board("rnbq1rk1/ppp1ppbp/5np1/3p4/2PP1B2/2N2N2/PP2PPPP/R2QKB1R w KQ - 2 6")
+    m1 = chess.Move.from_uci("a1c1")  # Rc1
+    m2 = chess.Move.from_uci("e2e3")  # e3
+    played_outside = chess.Move.from_uci("d1b3")  # Qb3
     after_fork = fork_board.copy()
-    after_fork.push(m1)
+    after_fork.push(played_outside)
 
     fork_moment = Moment(
-        ply=17,
-        move_number=9,
+        ply=11,
+        move_number=6,
         turn=chess.WHITE,
         kind="fork",
         severity="stylistic_fork",
         fen_before=fork_board.fen(),
         fen_after=after_fork.fen(),
-        played_uci=m1.uci(),
-        played_san=fork_board.san(m1),
-        eval_before_cp=25,
-        eval_after_cp=22,
-        eval_swing_cp=3,
+        played_uci=played_outside.uci(),
+        played_san=fork_board.san(played_outside),
+        eval_before_cp=14,
+        eval_after_cp=-10,
+        eval_swing_cp=24,
         mate_before=None,
         mate_after=None,
         candidates=[
-            CandidateLine(1, m1.uci(), "O-O", 25, None, ["O-O"]),
-            CandidateLine(2, m2.uci(), "dxc5", 10, None, ["dxc5"]),
+            CandidateLine(1, m1.uci(), "Rc1", 14, None, ["Rc1"]),
+            CandidateLine(2, m2.uci(), "e3", -4, None, ["e3"]),
         ],
         fork_moves=[
-            CandidateLine(1, m1.uci(), "O-O", 25, None, ["O-O"]),
-            CandidateLine(2, m2.uci(), "dxc5", 10, None, ["dxc5"]),
+            CandidateLine(1, m1.uci(), "Rc1", 14, None, ["Rc1"]),
+            CandidateLine(2, m2.uci(), "e3", -4, None, ["e3"]),
         ],
     )
     fork_narr = narrate_moment(fork_moment)
     assert fork_narr.headline == "Stylistic Fork"
-    assert "castles kingside" in fork_narr.candidate_notes[0][2]
-    assert "captures the pawn" in fork_narr.candidate_notes[1][2]
+    assert "c-file" in fork_narr.candidate_notes[0][2]
+    assert "supports the d4 center" in fork_narr.candidate_notes[1][2]
+    assert fork_narr.candidate_notes[2][0] == "Qb3 [played]"
+    assert "develops the queen actively to b3" in fork_narr.candidate_notes[2][2]
+    assert "b7" in fork_narr.candidate_notes[2][2]
+    svg = render_board_svg(fork_moment)
+    assert "#d97706" in svg
 
 
 def test_analyze_pgn_filters_inflections_and_forks(tmp_path: Path) -> None:
@@ -161,8 +167,8 @@ def test_analyze_pgn_filters_inflections_and_forks(tmp_path: Path) -> None:
 
     def scripted_eval(board: chess.Board, legal: list[chess.Move], multipv: int) -> list[dict]:
         ply = board.ply()
-        # Simulate a stylistic fork at ply 12 (White to move) and a blunder at ply 20 (Black to move)
-        if ply == 12:
+        # Simulate an opening fork at ply 12 (should be skipped) and a middlegame fork at ply 18
+        if ply in (12, 18):
             cands = []
             for idx, mv in enumerate(legal[:multipv]):
                 cp = 30 - idx * 10  # All within 30cp
@@ -197,10 +203,10 @@ def test_analyze_pgn_filters_inflections_and_forks(tmp_path: Path) -> None:
     assert analysis.headers["White"] == "Donald Byrne"
     assert analysis.headers["Black"] == "Robert James Fischer"
     kinds = [(m.ply, m.kind) for m in analysis.moments]
-    assert (13, "fork") in kinds
+    assert (19, "fork") in kinds
     assert (21, "inflection") in kinds
-    # Opening plies (<= 10) must not be surfaced as stylistic forks
-    assert not any(m.kind == "fork" and m.ply <= 10 for m in analysis.moments)
+    # Opening plies (<= 16) must not be surfaced as stylistic forks
+    assert not any(m.kind == "fork" and m.ply <= 16 for m in analysis.moments)
 
 
 def test_pdf_compilation_end_to_end(tmp_path: Path) -> None:
