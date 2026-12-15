@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "harold"
+version = "0.1.0"
+description = "Minimalist CLI chess narrative analyzer producing printable PDF game reports"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "python-chess>=1.999",
+    "weasyprint>=60.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+harold = "harold.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["harold*"]
