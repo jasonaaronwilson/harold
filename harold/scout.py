@@ -385,6 +385,7 @@ def analyze_pgn(
             board_before.legal_moves.count() > 1
             and mate_before is None
             and abs(eval_before_cp) <= 450
+            and not (board_before.is_check() and abs(eval_before_cp) > 350)
             and played_cand is not None
             and (_mover_eval(best_before.eval_cp, turn) - _mover_eval(played_cand.eval_cp, turn)) <= 15
             and len(cands_before) >= 2

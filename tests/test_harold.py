@@ -328,6 +328,16 @@ def test_checkmate_not_flagged_and_mopup_cutoff(tmp_path: Path) -> None:
 
     def scripted_eval(board: chess.Board, legal: list[chess.Move], multipv: int) -> list[dict]:
         ply = board.ply()
+        # Ply 44 (before 23. Kg1, in check at -449 cp): routine check evasion >350cp should be skipped
+        if ply == 44:
+            return [
+                {"pv": [chess.Move.from_uci("f1g1")], "score": chess.engine.PovScore(chess.engine.Cp(-449), chess.WHITE)},
+                {"pv": [chess.Move.from_uci("d1d3")], "score": chess.engine.PovScore(chess.engine.Cp(-700), chess.WHITE)},
+            ]
+        if ply == 45:
+            return [
+                {"pv": [legal[0]], "score": chess.engine.PovScore(chess.engine.Cp(-449), chess.WHITE)},
+            ]
         # Ply 60: mop-up (-600 -> -500) should be skipped
         if ply == 60:
             best = next(mv for mv in legal if mv != chess.Move.from_uci("f3e5"))
@@ -353,5 +363,7 @@ def test_checkmate_not_flagged_and_mopup_cutoff(tmp_path: Path) -> None:
 
     # 41... Rc2# (ply 82) must never be flagged as a blunder/inflection
     assert not any(m.ply == 82 for m in analysis.moments)
+    # Routine check evasion beyond +/-350 cp at ply 45 (23. Kg1) must be skipped
+    assert not any(m.ply == 45 for m in analysis.moments)
     # Mop-up at ply 61 must be skipped
     assert not any(m.ply == 61 for m in analysis.moments)
